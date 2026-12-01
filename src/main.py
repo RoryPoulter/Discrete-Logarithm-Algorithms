@@ -2,6 +2,7 @@
 """
 
 
+import re
 from time import time
 from random import randint
 from collections.abc import Callable
@@ -27,6 +28,141 @@ COLOURS = {
     "UNDERLINE": '\033[4m'
 }
 
+# Matches ANSI colour codes, so they can be ignored when measuring column widths.
+ANSI_ESCAPE = re.compile(r"\033\[[0-9;]*m")
+
+BANNER_WIDTH = 74
+
+
+# ---------------------------------------------------------------------------
+# Formatting helpers
+# ---------------------------------------------------------------------------
+
+def colour(text, *names: str) -> str:
+    """Wraps text in one or more terminal colour codes.
+
+    Args:
+        text: The value to colour (converted to str).
+        *names (str): Keys of COLOURS to apply, e.g. "OKGREEN", "BOLD".
+
+    Returns:
+        str: The coloured text.
+    """
+    codes = "".join(COLOURS[name] for name in names)
+    return f"{codes}{text}{COLOURS['ENDC']}"
+
+
+def visible_len(text: str) -> int:
+    """Length of a string as it appears on screen (ignoring colour codes)."""
+    return len(ANSI_ESCAPE.sub("", text))
+
+
+def align(text: str, width: int, how: str) -> str:
+    """Pads text to a width, ignoring colour codes.
+
+    Args:
+        text (str): The text to pad.
+        width (int): The target visible width.
+        how (str): "<" (left), ">" (right) or "^" (centre).
+
+    Returns:
+        str: The padded text.
+    """
+    padding = max(width - visible_len(text), 0)
+    if how == "<":
+        return text + " " * padding
+    if how == ">":
+        return " " * padding + text
+    left = padding // 2
+    return " " * left + text + " " * (padding - left)
+
+
+def format_time(seconds: float) -> str:
+    """Formats a duration with a sensible unit (µs, ms or s)."""
+    if seconds < 1e-3:
+        return f"{seconds * 1e6:.1f} µs"
+    if seconds < 1:
+        return f"{seconds * 1e3:.2f} ms"
+    return f"{seconds:.3f} s"
+
+
+def banner(title: str) -> None:
+    """Prints a full-width section banner."""
+    print(colour(f" {title} ".center(BANNER_WIDTH, "="), "HEADER", "BOLD"))
+
+
+class Table:
+    """A box-drawn table that can print its rows one at a time.
+
+    Printing row by row means long-running tests show progress as they finish,
+    so column widths must be known up front.
+    """
+
+    def __init__(self, columns: list[tuple[str, int, str]], indent: int = 2):
+        """
+        Args:
+            columns (list[tuple[str, int, str]]): (header, min width, alignment)
+                for each column. Alignment is "<", ">" or "^".
+            indent (int, optional): Spaces before the table. Defaults to 2.
+        """
+        self.headers = [header for header, _, _ in columns]
+        self.widths = [max(len(header), width) for header, width, _ in columns]
+        self.aligns = [how for _, _, how in columns]
+        self.indent = " " * indent
+
+    def _rule(self, left: str, middle: str, right: str) -> str:
+        return self.indent + left + middle.join("─" * (w + 2) for w in self.widths) + right
+
+    def _line(self, cells: list, aligns: list[str]) -> str:
+        parts = [align(str(cell), width, how)
+                 for cell, width, how in zip(cells, self.widths, aligns)]
+        return self.indent + "│ " + " │ ".join(parts) + " │"
+
+    def top(self) -> None:
+        """Prints the top border and the header row."""
+        print(self._rule("┌", "┬", "┐"))
+        print(self._line([colour(h, "BOLD") for h in self.headers], ["^"] * len(self.headers)))
+        print(self._rule("├", "┼", "┤"))
+
+    def row(self, cells: list) -> None:
+        """Prints a single data row."""
+        print(self._line(cells, self.aligns), flush=True)
+
+    def separator(self) -> None:
+        """Prints a horizontal line between rows."""
+        print(self._rule("├", "┼", "┤"))
+
+    def bottom(self) -> None:
+        """Prints the bottom border."""
+        print(self._rule("└", "┴", "┘"))
+
+
+def print_table(headers: list[str], rows: list, aligns: list[str], indent: int = 2) -> None:
+    """Prints a complete table, sizing each column to fit its contents.
+
+    Args:
+        headers (list[str]): The column headers.
+        rows (list): The rows; each is a list of cells. A None row draws a separator.
+        aligns (list[str]): The alignment for each column ("<", ">" or "^").
+        indent (int, optional): Spaces before the table. Defaults to 2.
+    """
+    widths = [len(h) for h in headers]
+    for row in rows:
+        if row is not None:
+            widths = [max(w, visible_len(str(cell))) for w, cell in zip(widths, row)]
+    table = Table(list(zip(headers, widths, aligns)), indent)
+    table.top()
+    for row in rows:
+        if row is None:
+            table.separator()
+        else:
+            table.row(row)
+    table.bottom()
+
+
+# ---------------------------------------------------------------------------
+# Test suite
+# ---------------------------------------------------------------------------
 
 def fail(
     *args
@@ -38,6 +174,84 @@ def fail(
     """
     _ = args
     return 0
+
+
+def pprint_tests(tests: list[tuple]) -> None:
+    """Pretty print function for the list of test cases.
+
+    Args:
+        tests (list[tuple]): A list of tuples of values (g, h, p)
+    """
+    rows = [[i, g, h, p, utils.smoothness(p-1)] for i, (g, h, p) in enumerate(tests, 1)]
+    print_table(["No.", "g", "h", "p", "Smoothness of p-1"], rows, [">", ">", ">", ">", ">"])
+
+
+def pprint_summary(functions: list[Callable], timings: dict, total: int) -> None:
+    """Prints a pass/fail and run-time summary for each function.
+
+    Args:
+        functions (list[Callable]): The functions that were tested.
+        timings (dict): Function name -> list of (passed, seconds) per test.
+        total (int): The number of tests.
+    """
+    rows = []
+    for func in functions:
+        runs = timings[func.__name__]
+        passed = sum(ok for ok, _ in runs)
+        total_time = sum(t for _, t in runs)
+        status = colour("PASS", "OKGREEN", "BOLD") if passed == total \
+            else colour("FAIL", "FAIL", "BOLD")
+        rows.append([func.__name__, f"{passed}/{total}", status,
+                     format_time(total_time), format_time(total_time / total)])
+    print_table(["Function", "Passed", "Status", "Total time", "Mean time"],
+                rows, ["<", "^", "^", ">", ">"])
+
+
+def pprint_comparison(functions: list[Callable], timings: dict, total: int) -> None:
+    """Prints a test-by-function grid of run-times, highlighting the fastest per test.
+
+    Args:
+        functions (list[Callable]): The functions that were tested.
+        timings (dict): Function name -> list of (passed, seconds) per test.
+        total (int): The number of tests.
+    """
+    names = [func.__name__ for func in functions]
+    rows = []
+    for i in range(total):
+        runs = [timings[name][i] for name in names]
+        passed_times = [t for ok, t in runs if ok]
+        fastest = min(passed_times) if passed_times else None
+        cells = []
+        for ok, t in runs:
+            if not ok:
+                cells.append(colour(f"✗ {format_time(t)}", "FAIL"))
+            elif t == fastest and len(names) > 1:
+                cells.append(colour(format_time(t), "OKGREEN", "BOLD"))
+            else:
+                cells.append(format_time(t))
+        rows.append([i + 1, *cells])
+    print_table(["No.", *names], rows, [">"] + [">"] * len(names))
+    if len(names) > 1:
+        print(f"  {colour('Green', 'OKGREEN', 'BOLD')} = fastest correct result, "
+              f"{colour('✗', 'FAIL')} = wrong or no result")
+
+
+def pprint_results(results: dict) -> None:
+    """Pretty print function for the results dictionary returned by the test suites.
+
+    Args:
+        results (dict): Function name -> list of {"g", "h", "p", "x", "time"}.
+    """
+    rows = []
+    for name, runs in results.items():
+        if rows:
+            rows.append(None)
+        for run in runs:
+            rows.append([name, run["g"], run["h"], run["p"], run["x"], format_time(run["time"])])
+    if not rows:
+        print("  (no passing results)")
+        return
+    print_table(["Function", "g", "h", "p", "x", "Time"], rows, ["<", ">", ">", ">", ">", ">"])
 
 
 def fixed_test_functions(
@@ -53,29 +267,38 @@ def fixed_test_functions(
     Returns:
         dict: The results of the tests.
     """
-    print("=============================Begin Test Suite=============================")
+    banner("Begin Test Suite")
 
-    print("Test cases:")
-    for g, h, p in tests:
-        smoothness = utils.smoothness(p-1)
-        print(f"    {g=}, {h=}, {p=}, {smoothness=}")
+    print(colour("\nTest cases:", "BOLD"))
+    pprint_tests(tests)
 
-    print("Begin tests:")
+    print(colour("\nBegin tests:", "BOLD"))
     passed_functions = []
     failed_functions = []
     results = {}
+    # Every run (passed or not), kept for the summary tables only.
+    timings = {}
+    total = len(tests)
+    num_width = len(str(total))
+    x_width = max(len(str(p - 1)) for _, _, p in tests)
     for func in functions:
-        print(f"  Testing function {func.__name__}")
+        print(f"\n  Testing function {colour(func.__name__, 'OKCYAN', 'BOLD')}")
+        table = Table([("No.", num_width, ">"),
+                       ("x", x_width, ">"),
+                       ("Result", 6, "^"),
+                       ("Time", 10, ">")])
+        table.top()
         passed = 0
-        total = len(tests)
         results[func.__name__] = []
-        for test in tests:
-            print(f"    g = {test[0]}, h = {test[1]}, p = {test[2]} | x = ", end='')
+        timings[func.__name__] = []
+        for i, test in enumerate(tests, 1):
             start = time()
             x_result = func(*test)
             end = time()
-            if x_result is not None and utils.verify(*test, x_result):
-                print(f"{COLOURS["OKGREEN"]}{x_result} ✓ ({end - start} s){COLOURS["ENDC"]}")
+            ok = x_result is not None and utils.verify(*test, x_result)
+            timings[func.__name__].append((ok, end - start))
+            if ok:
+                table.row([i, x_result, colour("✓", "OKGREEN"), format_time(end - start)])
                 passed += 1
                 results[func.__name__].append({"g": test[0],
                                                "h": test[1],
@@ -83,22 +306,31 @@ def fixed_test_functions(
                                                "x": x_result,
                                                "time": end - start})
             else:
-                print(f"{COLOURS["FAIL"]}{x_result} X ({end - start} s){COLOURS["ENDC"]}")
+                table.row([i, colour(x_result, "FAIL"), colour("✗", "FAIL"),
+                           format_time(end - start)])
+        table.bottom()
         if passed == total:
             passed_functions.append(func)
-            print(f"{COLOURS["OKGREEN"]}  Passed [{passed}/{total}] tests: passed\n{
-                COLOURS["ENDC"]}")
+            print(colour(f"  Passed [{passed}/{total}] tests: passed", "OKGREEN"))
         else:
             failed_functions.append(func)
-            print(f"{COLOURS["FAIL"]}  Passed [{passed}/{total}] tests: failed\n{COLOURS["ENDC"]}")
+            print(colour(f"  Passed [{passed}/{total}] tests: failed", "FAIL"))
 
+    print(colour("\nSummary:", "BOLD"))
+    pprint_summary(functions, timings, total)
+
+    print(colour("\nRun-time comparison:", "BOLD"))
+    pprint_comparison(functions, timings, total)
+
+    print()
     if passed_functions:
-        print(f"{COLOURS["OKGREEN"]}Functions passed: [{len(passed_functions)}/{len(functions)}]: {
-            ", ".join([func.__name__ for func in passed_functions])}{COLOURS["ENDC"]}")
+        print(colour(f"Functions passed: [{len(passed_functions)}/{len(functions)}]: "
+                     f"{', '.join(func.__name__ for func in passed_functions)}", "OKGREEN"))
     if failed_functions:
-        print(f"{COLOURS["FAIL"]}Functions failed: [{len(failed_functions)}/{len(functions)}]: {
-            ", ".join([func.__name__ for func in failed_functions])}{COLOURS["ENDC"]}")
-    print("==============================End Test Suite==============================")
+        print(colour(f"Functions failed: [{len(failed_functions)}/{len(functions)}]: "
+                     f"{', '.join(func.__name__ for func in failed_functions)}", "FAIL"))
+    banner("End Test Suite")
+    print()
     return results
 
 
@@ -159,10 +391,10 @@ def main():
         pohlig_hellman,
         parallel_pohlig_hellman
     ]
-    print("Testing all functions...")
+    print(colour("Testing all functions...", "BOLD"))
     fixed_test_functions(all_functions, basic_tests)
 
-    print("Testing serial vs parallel Pohlig-Hellman...")
+    print(colour("Testing serial vs parallel Pohlig-Hellman...", "BOLD"))
     parallel_tests = [
         (2, 249617749644, 865849357141),    # 674117
         (2, 655562086919, 4580442851111),   # 9067
@@ -171,9 +403,10 @@ def main():
     ]
     fixed_test_functions([pohlig_hellman, parallel_pohlig_hellman], parallel_tests)
 
-    print("Testing serial vs parallel Pohlig-Hellman on g=2, p=8696209053167...")
+    print(colour("Testing serial vs parallel Pohlig-Hellman on g=2, p=8696209053167...", "BOLD"))
     results = random_test_functions([pohlig_hellman, parallel_pohlig_hellman], 2, 8696209053167)
-    print(results)
+    print(colour("\nResults:", "BOLD"))
+    pprint_results(results)
 
 
 if __name__ == "__main__":
