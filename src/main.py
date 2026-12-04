@@ -254,6 +254,62 @@ def pprint_results(results: dict) -> None:
     print_table(["Function", "g", "h", "p", "x", "Time"], rows, ["<", ">", ">", ">", ">", ">"])
 
 
+def _run_test(
+    func: Callable,
+    test: tuple,
+    index: int,
+    table: Table
+    ) -> tuple[dict | None, tuple[bool, float]]:
+    """Run one test and display its result."""
+    start = time()
+    x_result = func(*test)
+    elapsed = time() - start
+    ok = x_result is not None and utils.verify(*test, x_result)
+    if ok:
+        table.row([index, x_result, colour("✓", "OKGREEN"), format_time(elapsed)])
+        test_result = {"g": test[0],
+                       "h": test[1],
+                       "p": test[2],
+                       "x": x_result,
+                       "time": elapsed}
+    else:
+        table.row([index, colour(x_result, "FAIL"), colour("✗", "FAIL"),
+                   format_time(elapsed)])
+        test_result = None
+    return test_result, (ok, elapsed)
+
+
+def _test_function(
+    func: Callable,
+    tests: list[tuple],
+    num_width: int,
+    x_width: int
+    ) -> tuple[list[dict], list[tuple[bool, float]], bool]:
+    """Run and display tests for one function."""
+    print(f"\n  Testing function {colour(func.__name__, 'OKCYAN', 'BOLD')}")
+    table = Table([("No.", num_width, ">"),
+                   ("x", x_width, ">"),
+                   ("Result", 6, "^"),
+                   ("Time", 10, ">")])
+    table.top()
+    function_results = []
+    function_timings = []
+    passed = 0
+    for i, test in enumerate(tests, 1):
+        test_result, test_timing = _run_test(func, test, i, table)
+        function_timings.append(test_timing)
+        if test_result is not None:
+            passed += 1
+            function_results.append(test_result)
+    table.bottom()
+    all_passed = passed == len(tests)
+    print(colour(
+        f"  Passed [{passed}/{len(tests)}] tests: "
+        f"{'passed' if all_passed else 'failed'}",
+        "OKGREEN" if all_passed else "FAIL"))
+    return function_results, function_timings, all_passed
+
+
 def fixed_test_functions(
     functions: list[Callable],
     tests: list[tuple]
@@ -282,39 +338,14 @@ def fixed_test_functions(
     num_width = len(str(total))
     x_width = max(len(str(p - 1)) for _, _, p in tests)
     for func in functions:
-        print(f"\n  Testing function {colour(func.__name__, 'OKCYAN', 'BOLD')}")
-        table = Table([("No.", num_width, ">"),
-                       ("x", x_width, ">"),
-                       ("Result", 6, "^"),
-                       ("Time", 10, ">")])
-        table.top()
-        passed = 0
-        results[func.__name__] = []
-        timings[func.__name__] = []
-        for i, test in enumerate(tests, 1):
-            start = time()
-            x_result = func(*test)
-            end = time()
-            ok = x_result is not None and utils.verify(*test, x_result)
-            timings[func.__name__].append((ok, end - start))
-            if ok:
-                table.row([i, x_result, colour("✓", "OKGREEN"), format_time(end - start)])
-                passed += 1
-                results[func.__name__].append({"g": test[0],
-                                               "h": test[1],
-                                               "p": test[2],
-                                               "x": x_result,
-                                               "time": end - start})
-            else:
-                table.row([i, colour(x_result, "FAIL"), colour("✗", "FAIL"),
-                           format_time(end - start)])
-        table.bottom()
-        if passed == total:
+        function_results, function_timings, all_passed = _test_function(
+            func, tests, num_width, x_width)
+        results[func.__name__] = function_results
+        timings[func.__name__] = function_timings
+        if all_passed:
             passed_functions.append(func)
-            print(colour(f"  Passed [{passed}/{total}] tests: passed", "OKGREEN"))
         else:
             failed_functions.append(func)
-            print(colour(f"  Passed [{passed}/{total}] tests: failed", "FAIL"))
 
     print(colour("\nSummary:", "BOLD"))
     pprint_summary(functions, timings, total)
@@ -404,7 +435,8 @@ def main():
     fixed_test_functions([pohlig_hellman, parallel_pohlig_hellman], parallel_tests)
 
     parallel_generator, parallel_prime = 2, 8696209053167
-    print(colour(f"Testing serial vs parallel Pohlig-Hellman on g={parallel_generator}, p={parallel_prime}...", "BOLD"))
+    print(colour(f"Testing serial vs parallel Pohlig-Hellman on g={parallel_generator}, p={
+        parallel_prime}...", "BOLD"))
     results = random_test_functions(
         [pohlig_hellman, parallel_pohlig_hellman],
         parallel_generator,
