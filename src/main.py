@@ -403,8 +403,12 @@ def main():
     ]
     fixed_test_functions([pohlig_hellman, parallel_pohlig_hellman], parallel_tests)
 
-    print(colour("Testing serial vs parallel Pohlig-Hellman on g=2, p=8696209053167...", "BOLD"))
-    results = random_test_functions([pohlig_hellman, parallel_pohlig_hellman], 2, 8696209053167)
+    parallel_generator, parallel_prime = 2, 8696209053167
+    print(colour(f"Testing serial vs parallel Pohlig-Hellman on g={parallel_generator}, p={parallel_prime}...", "BOLD"))
+    results = random_test_functions(
+        [pohlig_hellman, parallel_pohlig_hellman],
+        parallel_generator,
+        parallel_prime)
     print(colour("\nResults:", "BOLD"))
     pprint_results(results)
 
