@@ -1,4 +1,9 @@
-"""__init__ file for the discrete log module.
+"""Implementations of different Discrete Logarithm algorithms.
+
+Example:
+>>> print(baby_step_giant_step(2, 7, 11))
+7
+
 """
 from .baby_step_giant_step import baby_step_giant_step
 from .parallel_pohlig_hellman import parallel_pohlig_hellman
