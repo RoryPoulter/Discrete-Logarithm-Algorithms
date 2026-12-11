@@ -1,9 +1,13 @@
 """Implementations of different Discrete Logarithm algorithms.
 
 Example:
->>> print(baby_step_giant_step(2, 7, 11))
+>>> from discrete_log import baby_step_giant_step  # Shank's algorithm for DLP
+>>> from discrete_log import utils  # Utility functions
+>>> x = baby_step_giant_step(2, 7, 11)  # Calculate the discrete log x
+>>> print(x)
 7
-
+>>> print(utils.verify(2, 7, 11, x))  # Verify the answer is correct
+True
 """
 from .baby_step_giant_step import baby_step_giant_step
 from .parallel_pohlig_hellman import parallel_pohlig_hellman
